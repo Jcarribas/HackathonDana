@@ -1,0 +1,21 @@
+name: dana
+
+services:
+  backend:
+    image: python:3.12-alpine
+    command: ["python", "-u", "/app/backend.py"]
+    environment:
+      PORT: "8080"
+      TICK: "${DANA_TICK:-1}"
+      DURATION: "${DANA_DURATION:-360}"
+    ports:
+      - "${DANA_BACKEND_PORT:-1520}:8080"
+    volumes:
+      - ./backend.py:/app/backend.py:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 15

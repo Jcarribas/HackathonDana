@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>DANA · Data space de emergencia</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root { --bg:#0f1419; --panel:#161c23; --line:#2a323c; --txt:#e6e9ee; --mut:#8a94a3; --on:#f0b429; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--txt);
+         display:grid; grid-template-columns: 1fr 400px; height:100vh; overflow:hidden; }
+  #wrap { position:relative; }
+  #map { height:100vh; background:#0b0f14; }
+  aside { border-left:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+  header { padding:12px 16px; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:flex-start; }
+  header .t { flex:1; }
+  h1 { font-size:16px; margin:0 0 2px; }
+  .sub { color:var(--mut); font-size:12px; }
+  #rate { color:#7ee787; font-weight:600; }
+  #clock { font: 600 12px ui-monospace, monospace; color:var(--txt); }
+  #controls { display:flex; gap:8px; padding:10px 16px; border-bottom:1px solid var(--line); }
+  #controls button { border:0; border-radius:8px; padding:8px 12px; font-weight:700; cursor:pointer; font-size:13px;
+                     background:var(--panel); color:var(--txt); }
+  #controls button:hover { filter:brightness(1.3); }
+  #controls button:disabled { opacity:.5; cursor:wait; }
+  button#reset { background:#ff3b30 !important; color:#fff; }
+  button#pause.paused { background:#3fb950 !important; color:#08140b; }
+  #speed { display:flex; margin-left:auto; border-radius:8px; overflow:hidden; }
+  #speed button { border-radius:0 !important; padding:8px 10px !important; }
+  #speed button.on { background:var(--on) !important; color:#111; }
+  #paused { position:absolute; top:12px; left:50%; transform:translateX(-50%); z-index:1002; background:#3fb950; color:#08140b;
+            font-weight:800; padding:6px 16px; border-radius:20px; display:none; letter-spacing:.05em; }
+  /* town alert labels on the map */
+  .leaflet-tooltip.town { background:rgba(15,20,25,.88); color:#fff; border:2px solid; border-radius:8px; padding:3px 7px;
+                          font-size:12px; line-height:1.25; text-align:center; box-shadow:0 2px 8px rgba(0,0,0,.5); }
+  .leaflet-tooltip.town::before { display:none; }
+  .town .lvl { font: 700 13px ui-monospace, monospace; }
+  .town .al { display:inline-block; margin-top:2px; padding:0 6px; border-radius:4px; font-weight:800; font-size:11px; color:#111; }
+  .town .up { color:#ff8c8c; font-weight:700; }
+  .legend { background:rgba(15,20,25,.9); color:var(--txt); padding:8px 10px; border-radius:8px; font-size:11px; line-height:1.6; }
+  .legend b { display:block; margin-bottom:2px; }
+  .legend i { display:inline-block; width:18px; height:5px; border-radius:3px; margin-right:6px; vertical-align:middle; }
+  .pulse { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { fill-opacity:.15; } }
+
+  /* the chain of phases */
+  #chain { padding:10px 16px; border-bottom:1px solid var(--line); display:grid; gap:4px; }
+  .step { display:grid; grid-template-columns:26px 1fr auto; align-items:center; gap:8px; padding:5px 8px;
+          border-radius:8px; background:var(--panel); color:var(--mut); transition:all .4s; font-size:13px; }
+  .step .ic { font-size:16px; text-align:center; filter:grayscale(1); opacity:.5; transition:all .4s; }
+  .step time { font: 11px ui-monospace, monospace; }
+  .step.done { color:var(--txt); }
+  .step.done .ic { filter:none; opacity:1; }
+  .step.now { background:#2a2110; color:#fff; box-shadow: inset 3px 0 0 var(--on); }
+  .step.now .ic { animation: pop 1s ease-in-out infinite alternate; }
+  @keyframes pop { from { transform:scale(1) } to { transform:scale(1.25) } }
+
+  .stats { display:grid; grid-template-columns:repeat(6,1fr); gap:5px; padding:10px 16px; border-bottom:1px solid var(--line); }
+  .stat { background:var(--panel); border-radius:8px; padding:6px 2px; text-align:center; }
+  .stat b { display:block; font-size:17px; }
+  .stat span { font-size:10px; color:var(--mut); }
+  #log { overflow:auto; flex:1; padding:6px 12px; }
+  .ev { padding:5px 8px; border-left:3px solid; margin:3px 0; background:var(--panel); border-radius:4px; font-size:12px;
+        animation: slide .35s ease-out; }
+  .ev.key { background:#1f2630; }
+  .ev small { color:var(--mut); }
+  @keyframes slide { from { opacity:0; transform:translateX(20px) } to { opacity:1; transform:none } }
+
+  /* notifications over the map */
+  #toasts { position:absolute; top:12px; right:12px; z-index:1000; display:flex; flex-direction:column; gap:6px;
+            width:min(420px, 60%); pointer-events:none; }
+  .toast { background:rgba(22,28,35,.95); border-left:5px solid; padding:9px 12px; border-radius:8px; font-size:13px;
+           box-shadow:0 6px 20px rgba(0,0,0,.4); animation: drop .3s ease-out; transition: opacity .5s, transform .5s; }
+  .toast small { display:block; color:var(--mut); font-size:11px; }
+  .toast.out { opacity:0; transform:translateX(30px); }
+  @keyframes drop { from { opacity:0; transform:translateY(-12px) } to { opacity:1; transform:none } }
+  #banner { position:absolute; top:40%; left:50%; transform:translate(-50%,-50%) scale(.9); z-index:1001;
+            background:rgba(15,20,25,.92); border:2px solid var(--on); color:#fff; padding:18px 30px; border-radius:14px;
+            font-size:26px; font-weight:800; text-align:center; opacity:0; pointer-events:none; transition:all .5s; }
+  #banner small { display:block; font-size:13px; font-weight:500; color:var(--mut); margin-top:4px; }
+  #banner.show { opacity:1; transform:translate(-50%,-50%) scale(1); }
+
+  /* markers */
+  .pin { font-size:20px; line-height:1; text-align:center; filter: drop-shadow(0 1px 2px #000); }
+  .sos { width:18px; height:18px; border-radius:50%; background:#ff3b30; border:2px solid #fff; position:relative; }
+  .sos::after { content:""; position:absolute; inset:-8px; border-radius:50%; border:3px solid #ff3b30; animation: ring 1.2s ease-out infinite; }
+  .sos.asignado { background:#f08a24; } .sos.asignado::after { border-color:#f08a24; }
+  .sos.rescatado { background:#3fb950; width:12px; height:12px; } .sos.rescatado::after { display:none; }
+  @keyframes ring { from { transform:scale(.6); opacity:1 } to { transform:scale(1.8); opacity:0 } }
+  .leaflet-tooltip.lbl { background:rgba(15,20,25,.85); color:#fff; border:0; font-weight:700; font-size:11px; padding:1px 5px; }
+  .leaflet-tooltip.lbl::before { display:none; }
+  .flash { animation: flash .8s ease-in-out 3; }
+  @keyframes flash { 50% { opacity:.2 } }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="map"></div>
+  <div id="toasts"></div>
+  <div id="banner"></div>
+  <div id="paused">⏸ SIMULACIÓN EN PAUSA</div>
+</div>
+<aside>
+  <header>
+    <div class="t">
+      <h1>DANA · Data space de emergencia</h1>
+      <div class="sub">Eventos vía EUNOMIA (DSP + push) · <span id="rate">0 ev/s</span> · <span id="clock">T+0 s</span></div>
+    </div>
+  </header>
+  <div id="controls">
+    <button id="reset" title="Vuelve a empezar la riada desde la calma">⟲ Reiniciar</button>
+    <button id="pause" title="Congela la simulación para explicar">⏸ Pausa</button>
+    <div id="speed" title="Velocidad de la simulación">
+      <button data-x="0.5">½×</button><button data-x="1" class="on">1×</button><button data-x="2">2×</button>
+    </div>
+  </div>
+  <div id="chain"></div>
+  <div class="stats" id="stats"></div>
+  <div id="log"></div>
+</aside>
+<script>
+const TYPES = {
+  water_level:     { who:"AEMET",    color:"#3fa7ff" },
+  road_status:     { who:"Carreteras", color:"#f0b429" },
+  trapped_people:  { who:"112",      color:"#ff4d4f" },
+  supply_needs:    { who:"Volunt.",  color:"#7ee787" },
+  rescue_teams:    { who:"Equipos",  color:"#e6e9ee" },
+  field_telemetry: { who:"Campo",    color:"#c792ea" },
+};
+const PHASES = [
+  ["🌧️", "Sube el agua · alertas AEMET"],
+  ["🚧", "Se cortan carreteras"],
+  ["🆘", "Avisos al 112"],
+  ["📦", "Se piden suministros"],
+  ["🚁", "La UME despliega equipos"],
+  ["🧹", "Baja el agua · recuperación"],
+];
+const ALERT = { verde:"#3fb950", amarillo:"#f0e14a", naranja:"#f08a24", rojo:"#ff3b30" };
+const ROAD = { "abierta":"#3fb950", "precaución":"#f0e14a", "paso restringido":"#f08a24", "cortada":"#ff3b30", "solo emergencias":"#b07cff" };
+const TREND = { subiendo:"▲", bajando:"▼", estable:"■" };
+
+const map = L.map("map", { zoomControl:false }).setView([39.43, -0.43], 13);
+L.control.zoom({ position:"bottomleft" }).addTo(map);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom:19, attribution:"© OpenStreetMap" }).addTo(map);
+const floodPane = map.createPane("flood"); floodPane.style.zIndex = 350;
+const legend = L.control({ position:"bottomright" });
+legend.onAdd = () => {
+  const d = L.DomUtil.create("div", "legend");
+  d.innerHTML = `<b>Alerta de la zona → carretera</b>` + [
+    ["verde", "abierta"], ["amarillo", "precaución"], ["naranja", "paso restringido"],
+    ["rojo", "cortada (según su cota)"], [null, "solo emergencias (el agua baja)"]].map(([a, r]) =>
+    `<div><i style="background:${a ? ALERT[a] : ROAD["solo emergencias"]}"></i>${a ? a.toUpperCase() + " → " : ""}${r}</div>`).join("");
+  return d;
+};
+legend.addTo(map);
+
+let layers = {}, counts = {}, recent = [], phaseN = 0, phaseAt = {}, lastT = 0;
+const PAGE_T0 = Date.now();
+
+function reset() {
+  Object.values(layers).forEach(l => (l.marker ? [l.marker, l.line] : [l]).forEach(x => x && map.removeLayer(x)));
+  layers = {}; counts = Object.fromEntries(Object.keys(TYPES).map(k => [k, 0]));
+  phaseN = 0; phaseAt = {}; lastT = 0;
+  document.getElementById("log").innerHTML = "";
+  document.getElementById("toasts").innerHTML = "";
+  renderChain(); renderStats();
+}
+
+function renderChain() {
+  document.getElementById("chain").innerHTML = PHASES.map(([ic, label], i) => {
+    const n = i + 1, cls = n < phaseN ? "done" : n === phaseN ? "done now" : "";
+    return `<div class="step ${cls}"><span class="ic">${ic}</span><span>${n}. ${label}</span><time>${phaseAt[n] != null ? "T+" + phaseAt[n] + " s" : ""}</time></div>`;
+  }).join("");
+}
+function renderStats() {
+  document.getElementById("stats").innerHTML = Object.entries(TYPES).map(([k, t]) =>
+    `<div class="stat"><b style="color:${t.color}">${counts[k]}</b><span>${t.who}</span></div>`).join("");
+}
+
+function toast(msg, color, sub) {
+  const box = document.getElementById("toasts");
+  const d = document.createElement("div");
+  d.className = "toast"; d.style.borderColor = color;
+  d.innerHTML = `${msg}${sub ? `<small>${sub}</small>` : ""}`;
+  box.prepend(d);
+  while (box.children.length > 3) box.lastChild.remove();
+  setTimeout(() => { d.classList.add("out"); setTimeout(() => d.remove(), 500); }, 8000);
+}
+function banner(n) {
+  const b = document.getElementById("banner");
+  b.innerHTML = `${PHASES[n - 1][0]} Fase ${n}<small>${PHASES[n - 1][1]}</small>`;
+  b.classList.add("show");
+  clearTimeout(banner.t); banner.t = setTimeout(() => b.classList.remove("show"), 2200);
+}
+
+function colorOf(e) {
+  if (e.type === "water_level") return ALERT[e.alert] || "#3fa7ff";
+  if (e.type === "road_status") return ROAD[e.status] || "#f0b429";
+  if (e.type === "trapped_people") return { rescatado:"#3fb950", asignado:"#f08a24" }[e.status] || "#ff3b30";
+  if (e.type === "supply_needs") return e.status === "cubierta" ? "#2f6b3a" : "#7ee787";
+  if (e.type === "rescue_teams") return { desplegado:"#f0b429", "en intervención":"#ff8c00" }[e.status] || "#cfd8e3";
+  return TYPES[e.type]?.color || "#aaa";
+}
+const inc = e => e.incident ? ` <small>[${e.incident}${e.incident_status ? " · " + e.incident_status : ""}]</small>` : "";
+function text(e) {
+  switch (e.type) {
+    case "water_level": return `💧 <b>${e.town}</b> ${e.value} m ${TREND[e.trend] || ""} · alerta <b>${e.alert}</b>${inc(e)}`;
+    case "road_status": return `🚧 <b>${e.road}</b>: ${e.previous ? e.previous + " → " : ""}<b>${e.status}</b>${inc(e)}<br>${e.reason || ""}`;
+    case "trapped_people": return e.status === "rescatado"
+      ? `✅ <b>Rescatados</b> ${e.people} pers. · ${e.town} · <small>${e.id}</small> por ${e.by}${inc(e)}`
+      : e.status === "asignado"
+      ? `🚒 <b>${e.priority}</b> ${e.town} · <small>${e.id}</small> → <b>${e.team}</b>${inc(e)}`
+      : `🆘 <b>${e.priority}</b> ${e.people} pers. · ${e.town} · <small>${e.id}</small>${inc(e)}<br>${e.situation} · ${e.water_m ?? "?"} m · acceso ${e.access || "?"}`;
+    case "supply_needs": return e.status === "cubierta"
+      ? `✔ <b>${e.item}</b> × ${e.quantity} · ${e.town} cubierta por ${e.covered_by}${inc(e)}`
+      : `📦 <b>${e.item}</b> × ${e.quantity} · ${e.town}${inc(e)}<br>${e.reason ? e.reason + " · " : ""}pide ${e.reported_by}`;
+    case "rescue_teams": return `${icon(e)} <b>${e.id}</b> · <b>${e.status}</b>${inc(e)}${
+      e.status === "desplegado" ? `<br>→ ${e.target} en ${e.town} (${e.priority}) · ETA ${e.eta_min} min`
+      : e.status === "en intervención" ? `<br>rescatando ${e.target} en ${e.town}` : ""}`;
+    case "field_telemetry": return `📡 <b>${e.node}</b> · ${e.town} ${e.water_cm} cm · ${e.flow_ms} m/s · ${e.link} · 🔋${e.battery}%`;
+    default: return JSON.stringify(e);
+  }
+}
+function icon(e) { return e.id?.includes("HELI") ? "🚁" : e.id?.includes("CRUZ") ? "🚑" : "🚒"; }
+const pin = (html, size = 22) => L.divIcon({ html, className:"", iconSize:[size, size], iconAnchor:[size / 2, size / 2] });
+
+function glide(marker, to, ms = 2500) {
+  const from = marker.getLatLng(), t0 = performance.now();
+  (function step(now) {
+    const k = Math.min(1, (now - t0) / ms), s = k * k * (3 - 2 * k);
+    marker.setLatLng([from.lat + (to[0] - from.lat) * s, from.lng + (to[1] - from.lng) * s]);
+    if (k < 1) requestAnimationFrame(step);
+  })(t0);
+}
+
+function draw(e) {
+  const c = colorOf(e);
+  if (e.type === "water_level") {
+    // The alert lives on the map: a label per town that escalates as the water rises.
+    const k = "flood:" + e.town, r = 100 + Math.max(0, e.value - 0.3) * 230;
+    if (!layers[k]) layers[k] = L.circle([e.lat, e.lon], { pane:"flood", radius:r, stroke:true, weight:2 }).addTo(map)
+      .bindTooltip("", { permanent:true, direction:"top", offset:[0, -6], className:"town" });
+    const l = layers[k], before = l._alert;
+    const tag = e.alert === "verde" ? (e.trend === "subiendo" ? `<span class="up">▲ subiendo</span>` : "normal")
+      : `<span class="al" style="background:${c}">${e.alert === "rojo" ? "⚠ " : ""}${e.alert.toUpperCase()}</span>`;
+    l.setRadius(r).setStyle({ color:c, fillColor:c, fillOpacity: Math.min(.55, .12 + e.value * .11) }).bindPopup(text(e));
+    l.setTooltipContent(`<b>${e.town}</b> <span class="lvl">${e.value.toFixed(1)} m ${TREND[e.trend] || ""}</span><br>${tag}`);
+    const tip = l.getTooltip().getElement();
+    if (tip) tip.style.borderColor = e.alert === "verde" ? "#3a4552" : c;
+    const el = l.getElement();
+    if (el) {
+      el.classList.toggle("pulse", e.alert === "rojo");
+      if (before && before !== e.alert) { tip?.classList.remove("flash"); void tip?.offsetWidth; tip?.classList.add("flash"); }
+    }
+    l._alert = e.alert;
+  } else if (e.type === "road_status" && e.path) {
+    const k = "road:" + e.road;
+    if (!layers[k]) layers[k] = L.polyline(e.path, { weight:7, opacity:.9, lineCap:"round" }).addTo(map)
+      .bindTooltip(e.road, { className:"lbl" });
+    layers[k].setStyle({ color:c, dashArray: e.status === "cortada" ? "10 8" : null, weight: e.status === "cortada" ? 9 : 6 })
+      .bindPopup(text(e));
+    if (e.status === "cortada") layers[k].getElement()?.classList.add("flash");
+  } else if (e.type === "trapped_people") {
+    const k = "sos:" + e.id;
+    layers[k]?.remove();
+    layers[k] = L.marker([e.lat, e.lon], { icon: pin(`<div class="sos ${e.status}"></div>`, 18), zIndexOffset:500 })
+      .bindPopup(text(e)).addTo(map);
+  } else if (e.type === "rescue_teams") {
+    const k = "team:" + e.id;
+    if (!layers[k]) layers[k] = { marker: L.marker([e.lat, e.lon], { icon: pin(`<div class="pin">${icon(e)}</div>`, 26), zIndexOffset:900 })
+      .bindTooltip(e.id, { className:"lbl", direction:"top", offset:[0, -12] }).addTo(map) };
+    const t = layers[k];
+    t.marker.bindPopup(text(e));
+    t.line?.remove(); t.line = null;
+    if (e.status === "desplegado") {
+      t.line = L.polyline([t.marker.getLatLng(), [e.lat, e.lon]], { color:c, weight:2, dashArray:"4 6" }).addTo(map);
+      glide(t.marker, [e.lat, e.lon], 2500);
+    }
+  } else if (e.type === "supply_needs") {
+    const k = "need:" + e.id;
+    layers[k]?.remove();
+    layers[k] = L.marker([e.lat, e.lon], { icon: pin(`<div class="pin" style="opacity:${e.status === "cubierta" ? .35 : 1}">📦</div>`), zIndexOffset:300 })
+      .bindPopup(text(e)).addTo(map);
+  } else if (e.type === "field_telemetry") {
+    const k = "node:" + e.node;
+    if (!layers[k]) layers[k] = L.marker([e.lat, e.lon], { icon: pin(`<div class="pin">📡</div>`) })
+      .bindTooltip(e.node, { className:"lbl", direction:"bottom", offset:[0, 10], permanent:true }).addTo(map);
+    layers[k].bindPopup(text(e));
+    const seenAt = (e._received || Date.now() / 1000) * 1000;
+    if (nodeSeen[e.node]?.down && Date.now() - seenAt < 6000) {
+      toast(`📡 ${e.node} RESTABLECIDO`, "#3fb950", "vuelve a enviar telemetría por su agente");
+      layers[k].setIcon(pin(`<div class="pin">📡</div>`));
+      layers[k].setTooltipContent(e.node);
+    }
+    nodeSeen[e.node] = { at: Math.max(seenAt, PAGE_T0), down: false };  // the backlog on load is not an outage
+  }
+}
+
+// Only milestones pop up over the map; everything else goes to the log and to the map itself.
+let seen = new Set();
+function toastWorthy(e) {
+  if (!e.notice) return null;
+  const once = kind => seen.has(kind) ? null : (seen.add(kind), kind);
+  if (e.type === "water_level" && e.alert === "rojo" && e.notice.includes("ES-Alert")) return "ES-Alert";
+  if (e.type === "road_status" && e.status === "cortada") return once("Primer corte");
+  if (e.type === "trapped_people" && e.status === "activo") return once("Primer aviso al 112");
+  if (e.type === "supply_needs") return once("Primera solicitud");
+  if (e.type === "rescue_teams" && e.notice.includes("UME")) return once("Activación UME");
+  if (e.type === "trapped_people" && e.status === "rescatado") return once("Primer rescate");
+  return null;
+}
+function setControl(s) {
+  const p = document.getElementById("pause");
+  p.classList.toggle("paused", !!s.paused);
+  p.textContent = s.paused ? "▶ Seguir" : "⏸ Pausa";
+  document.getElementById("paused").style.display = s.paused ? "block" : "none";
+  document.querySelectorAll("#speed button").forEach(b => b.classList.toggle("on", +b.dataset.x === +(s.speed || 1)));
+}
+
+function onEvent(e) {
+  if (e.type === "_control") { setControl(e); return; }
+  if (e.type === "_reset") { reset(); seen = new Set(); toast("⟲ Simulación reiniciada", "#ff3b30", "la riada vuelve a empezar desde la calma"); return; }
+  if (e.type in counts) counts[e.type]++;
+  recent.push(Date.now());
+  const live = !e._received || Date.now() / 1000 - e._received < 6;  // the backlog on page load: no toasts
+  if (e.t != null) { lastT = Math.max(lastT, e.t); document.getElementById("clock").textContent = `T+${lastT} s`; }
+  if (e.phase_n && e.phase_n > phaseN) {
+    for (let n = phaseN + 1; n <= e.phase_n; n++) phaseAt[n] = phaseAt[n] ?? e.t ?? 0;
+    phaseN = e.phase_n; renderChain();
+    if (live && phaseN > 1) banner(phaseN);
+  }
+  if (e.lat != null || e.path) draw(e);
+  const milestone = toastWorthy(e);
+  if (milestone && live) toast(e.notice, colorOf(e), `${milestone} · ${TYPES[e.type]?.who || ""} vía EUNOMIA${e.incident ? " · " + e.incident : ""}`);
+  if (e.type !== "field_telemetry" && !(e.type === "water_level" && !e.notice)) {  // the log keeps what matters
+    const div = document.createElement("div");
+    div.className = "ev" + (e.notice ? " key" : ""); div.style.borderColor = colorOf(e);
+    div.innerHTML = `<small>${TYPES[e.type]?.who || "?"} · T+${e.t ?? "?"} s</small><br>${text(e)}`;
+    const log = document.getElementById("log");
+    log.prepend(div);
+    while (log.children.length > 120) log.lastChild.remove();
+  }
+  renderStats();
+}
+
+async function command(cmd, body, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch("/" + cmd, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body || {}) });
+    if (!r.ok) toast("No llega al simulador: ¿está arriba el backend DANA?", "#ff3b30");
+  } finally { if (btn) setTimeout(() => btn.disabled = false, 600); }
+}
+document.getElementById("reset").onclick = e => command("reset", {}, e.currentTarget);
+document.getElementById("pause").onclick = e =>
+  command(e.currentTarget.classList.contains("paused") ? "resume" : "pause", {}, e.currentTarget);
+document.querySelectorAll("#speed button").forEach(b => b.onclick = () => command("speed", { x: +b.dataset.x }));
+document.addEventListener("keydown", e => { if (e.code === "Space" && e.target === document.body) { e.preventDefault(); document.getElementById("pause").click(); } });
+
+reset();
+const es = new EventSource("/stream");
+es.onmessage = m => onEvent(JSON.parse(m.data));
+// A field node whose agent stops forwarding goes grey: only its own feed stops, the rest keeps flowing.
+let nodeSeen = {}, pausedAt = 0;
+const NODE_TIMEOUT = 6000;
+setInterval(() => {
+  const paused = document.getElementById("pause").classList.contains("paused");
+  if (paused) { pausedAt = pausedAt || Date.now(); return; }
+  if (pausedAt) { for (const n in nodeSeen) nodeSeen[n].at += Date.now() - pausedAt; pausedAt = 0; }
+  for (const [node, s] of Object.entries(nodeSeen)) {
+    const gap = Date.now() - s.at, m = layers["node:" + node];
+    if (gap < NODE_TIMEOUT || !m) continue;
+    if (!s.down) {
+      s.down = true;
+      toast(`📡 ${node} SIN SEÑAL`, "#ff3b30", "su agente no reenvía datos; el resto del data space sigue");
+      m.setIcon(pin(`<div class="pin" style="filter:grayscale(1);opacity:.55">📡❌</div>`));
+    }
+    m.setTooltipContent(`${node} · SIN SEÑAL ${Math.round(gap / 1000)} s`);
+  }
+}, 1000);
+setInterval(() => {
+  const now = Date.now(); recent = recent.filter(x => now - x < 5000);
+  document.getElementById("rate").textContent = (recent.length / 5).toFixed(1) + " ev/s";
+}, 1000);
+</script>
+</body>
+</html>
